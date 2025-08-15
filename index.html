@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bitcoin Price Tracker & Buy Recommendation</title>
+    <!--
+        Tailwind CSS CDN:
+        A utility-first CSS framework for rapid UI development.
+        It provides low-level utility classes that can be composed to build any design directly in your markup.
+    -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!--
+        D3.js CDN for charting:
+        D3.js (Data-Driven Documents) is a JavaScript library for producing dynamic, interactive data visualizations
+        in web browsers. It makes use of Scalable Vector Graphics (SVG), HTML5, and CSS standards.
+    -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+
+    <style>
+        /*
+            ---------------------------------------------------------------------
+            Global and Base Styles (Adapted from templatemoon.com/live/templatemo_594_nexus_flow)
+            These styles define the overall dark, modern, and sleek aesthetic.
+            ---------------------------------------------------------------------
+        */
+        body {
+            font-family: 'Inter', sans-serif; /* Primary font for the application */
+            background: linear-gradient(135deg, #0f172a, #1e293b); /* Dark gradient background for depth */
+            color: #e2e8f0; /* Light gray text for general content on dark background */
+        }
+
+        /* Styles for the main content cards (e.g., price sections, recommendation, table) */
+        .container-card {
+            background-color: #1a202c; /* Darker card background to contrast with body */
+            border-radius: 1.5rem; /* Highly rounded corners for a modern look */
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.4); /* Pronounced, soft shadow for depth */
+            padding: 1.8rem; /* Slightly more padding inside cards */
+            margin-bottom: 2rem; /* Increased spacing between individual cards */
+            border: 1px solid rgba(45, 55, 72, 0.6); /* Subtle border for element definition */
+            transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out; /* Smooth hover effect */
+        }
+        .container-card:hover {
+            transform: translateY(-8px); /* Card lifts up on hover */
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6); /* Shadow expands on hover */
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Dynamic Font Sizes (Controlled by CSS clamp() for responsiveness)
+            Defines three distinct font size categories that scale fluidly with
+            the viewport width, ensuring readability across devices.
+            ---------------------------------------------------------------------
+        */
+
+        /* Section Titles (h2 elements) - Medium size category */
+        .section-title {
+            /*
+                clamp(MIN_SIZE, FLUID_SIZE, MAX_SIZE)
+                - MIN_SIZE: Minimum font size (e.g., 1.75rem = 28px)
+                - FLUID_SIZE: Scales with viewport width (e.g., 5.5vw = 5.5% of viewport width)
+                - MAX_SIZE: Maximum font size (e.g., 2.75rem = 44px)
+            */
+            font-size: clamp(1.75rem, 5.5vw, 2.75rem);
+            font-weight: 700; /* Bold text for titles */
+            color: #6366f1; /* Vibrant indigo accent color for titles */
+            margin-bottom: 1.2rem; /* Spacing below the title */
+            text-align: center;
+        }
+
+        /* All Other Content (prices, labels, recommendation text, table data/headers) - Smallest size category */
+        .price-display-value,
+        .price-display-label,
+        .recommendation-text,
+        .table-data,
+        table th {
+            /* Scales from ~17.6px to ~24px */
+            font-size: clamp(1.1rem, 3.5vw, 1.5rem);
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Price Display & Arrow Styles
+            ---------------------------------------------------------------------
+        */
+        .price-line {
+            display: flex; /* Use flexbox for horizontal alignment of price and arrow */
+            align-items: center; /* Vertically center items */
+            justify-content: center; /* Horizontally center content */
+            margin-bottom: 0.5rem;
+            min-height: 2.5rem; /* Ensures consistent height for price lines */
+            overflow: hidden; /* Hides any overflowing text (e.g., very long prices on small screens) */
+            text-align: center; /* Centers text within the flex container */
+            padding: 0 0.5rem; /* Small horizontal padding */
+        }
+        .price-display-value {
+            font-weight: 800; /* Extra bold for prominence */
+            color: #a78bfa; /* Lighter purple accent for price numbers */
+            white-space: nowrap; /* Prevents price numbers from wrapping to multiple lines */
+            line-height: 1; /* Ensures single line height for tight packing */
+            flex-grow: 1; /* Allows the price value to take up available space */
+            text-align: center; /* Centers the text within its flex item */
+            min-width: 0; /* Allows the flex item to shrink below its intrinsic content width */
+        }
+        .price-display-label {
+            flex-shrink: 0; /* Prevents the label (e.g., BTC/USD:) from shrinking */
+            margin-right: 0.5rem; /* Spacing between label and price */
+            font-weight: 700;
+            color: #94a3b8; /* Soft blue-gray for labels */
+            white-space: nowrap; /* Prevents label from wrapping */
+        }
+        .recommendation-text {
+            line-height: 1.75; /* Improved line spacing for readability */
+            text-align: center;
+            padding: 1rem;
+            border-radius: 0.75rem;
+            color: #e2e8f0; /* Ensures recommendation text is light on varied backgrounds */
+        }
+        .price-change-arrow {
+            font-size: 1.5rem; /* Fixed size for the arrow emoji */
+            vertical-align: middle; /* Aligns arrow vertically with text */
+            margin-left: 0.5rem; /* Spacing between price and arrow */
+            flex-shrink: 0; /* Prevents arrow from shrinking */
+            display: flex; /* Uses flex for precise emoji alignment */
+            align-items: center;
+            line-height: 1; /* Matches line height for consistent alignment */
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Utility & Feedback Styles
+            ---------------------------------------------------------------------
+        */
+        .error-message {
+            color: #fca5a5; /* Lighter red for error messages on dark background */
+            font-weight: 600;
+            text-align: center;
+        }
+        .loading-spinner {
+            border: 4px solid #475569; /* Darker gray spinner track */
+            border-top: 4px solid #6366f1; /* Vibrant indigo spinner color */
+            border-radius: 50%; /* Makes it a circle */
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite; /* Spinning animation */
+            margin: 1rem auto; /* Centers the spinner horizontally */
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Table Styles (Bitcoin Support Zones)
+            ---------------------------------------------------------------------
+        */
+        .table-header {
+            background-color: #334155; /* Darker blue-gray background for table header */
+            color: #cbd5e1; /* Lighter text for header */
+            font-weight: 600;
+            padding: 0.75rem;
+            text-align: left;
+        }
+        .table-row-even {
+            background-color: #2d3748; /* Slightly lighter dark for even rows */
+        }
+        /* Style for odd rows to create visual banding */
+        #zonesTableBody tr:not(.table-row-even) {
+            background-color: #1f2937; /* Darker than even rows */
+        }
+        .table-data {
+            padding: 0.75rem;
+            border-bottom: 1px solid #475569; /* Subtle border between rows */
+            color: #e2e8f0; /* Light text for table data */
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            D3 Chart Styles
+            ---------------------------------------------------------------------
+        */
+        .chart-container {
+            width: 100%; /* Makes chart container responsive to parent width */
+            height: 250px; /* Fixed height for the chart area */
+            margin-top: 1.5rem; /* Spacing above the chart */
+            overflow: hidden; /* Hides any content overflowing the container */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 0.75rem;
+            background-color: #1f2937; /* Dark background for the chart area */
+            position: relative;
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.3); /* Inner shadow for depth */
+        }
+        .chart-svg {
+            display: block; /* Ensures SVG behaves as a block element */
+            background-color: transparent; /* SVG background transparent to show container background */
+        }
+        /* Styles for D3 chart axes */
+        .axis path,
+        .axis line {
+            fill: none;
+            stroke: #475569; /* Slightly darker grey for axis lines */
+            shape-rendering: crispEdges; /* Ensures sharp lines for axes */
+        }
+        .axis text {
+            font-size: 0.75rem; /* Smaller font for axis labels */
+            fill: #94a3b8; /* Soft blue-gray for axis labels */
+        }
+        /* Styles for the D3 chart line */
+        .line {
+            fill: none;
+            stroke: #a78bfa; /* Light purple for the line, matching price color */
+            stroke-width: 2.5px; /* Slightly thicker line for visibility */
+        }
+        /* Overlay for chart loading state */
+        .chart-loading-overlay {
+            position: absolute; /* Positions overlay absolutely within chart-container */
+            top: 0; left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(26, 32, 44, 0.9); /* Dark, semi-transparent overlay */
+            border-radius: 0.75rem;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10; /* Ensures it appears above the chart */
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Coinbase Link Styles
+            ---------------------------------------------------------------------
+        */
+        .coinbase-link {
+            text-align: center;
+            margin-top: 1rem;
+        }
+        .coinbase-link a {
+            color: #6366f1; /* Vibrant indigo for the link text */
+            text-decoration: none; /* Removes underline by default */
+            font-weight: 600;
+            transition: color 0.2s ease-in-out; /* Smooth color transition on hover */
+        }
+        .coinbase-link a:hover {
+            color: #818cf8; /* Lighter indigo on hover */
+            text-decoration: underline; /* Adds underline on hover */
+        }
+
+        /*
+            ---------------------------------------------------------------------
+            Recommendation & Table Highlighting Colors (Overriding Tailwind defaults with !important)
+            These ensure consistent color scheme for recommendation text backgrounds
+            and highlighted table rows, aligned with the Nexus Flow theme.
+            ---------------------------------------------------------------------
+        */
+        .bg-blue-200 { background-color: #60a5fa !important; } /* blue-400 equivalent */
+        .bg-cyan-200 { background-color: #22d3ee !important; } /* cyan-400 */
+        .bg-indigo-200 { background-color: #818cf8 !important; } /* indigo-400 */
+        .bg-lime-200 { background-color: #a3e635 !important; }  /* lime-400 */
+        .bg-green-200 { background-color: #4ade80 !important; } /* green-400 */
+        .bg-yellow-100 { background-color: #facc15 !important; } /* yellow-400 (for 'between zones') */
+        .bg-red-100 { background-color: #f87171 !important; }   /* red-400 (for 'above highest zone') */
+        .bg-orange-100 { background-color: #fb923c !important; } /* orange-400 (for 'below lowest zone') */
+
+        /* Ensure contrasting text color for recommendation and table rows when highlighted */
+        /* These properties are now primarily handled by JavaScript for dynamic contrast based on background hex */
+    </style>
+</head>
+<body class="p-6">
+    <div class="max-w-4xl mx-auto">
+        <!--
+            ---------------------------------------------------------------------
+            Bitcoin (EUR) Live Price Section
+            Displays the current Bitcoin price in EUR and its daily change.
+            Includes a year-to-date line chart.
+            ---------------------------------------------------------------------
+        -->
+        <div class="container-card">
+            <h2 class="section-title">Bitcoin (EUR) Live Price</h2>
+            <div class="price-line">
+                <span id="bitcoinEurPrice" class="price-display-value">Loading...</span>
+                <span id="bitcoinEurArrow" class="price-change-arrow"></span>
+            </div>
+            <div id="bitcoinEurError" class="error-message hidden"></div>
+            <div id="bitcoinEurLoading" class="loading-spinner"></div>
+
+            <!-- D3.js Chart Container for Year-to-Date Price -->
+            <div id="bitcoinEurChartContainer" class="chart-container">
+                <div id="chartLoadingOverlay" class="chart-loading-overlay">
+                    <div class="loading-spinner"></div>
+                </div>
+                <svg id="bitcoinEurChart" class="chart-svg"></svg>
+            </div>
+            <div id="chartError" class="error-message hidden mt-2"></div>
+
+            <!-- Link to Coinbase chart -->
+            <div class="coinbase-link">
+                <a href="https://www.coinbase.com/en-fr/price/bitcoin" target="_blank" rel="noopener noreferrer">
+                    View Chart on Coinbase ↗
+                </a>
+            </div>
+        </div>
+
+        <!--
+            ---------------------------------------------------------------------
+            Buy Recommendation Section
+            Provides a textual recommendation based on the current Bitcoin price
+            relative to predefined support zones.
+            ---------------------------------------------------------------------
+        -->
+        <div class="container-card">
+            <h2 class="section-title">Buy Recommendation</h2>
+            <p id="buyRecommendation" class="recommendation-text">Analyzing market data...</p>
+            <div id="recommendationError" class="error-message hidden"></div>
+            <div id="recommendationLoading" class="loading-spinner"></div>
+        </div>
+
+        <!--
+            ---------------------------------------------------------------------
+            Bitcoin (USD) Live Price & USD/EUR Exchange Rate Section
+            Displays current Bitcoin price in USD and the USD to EUR exchange rate.
+            Arrows for these sections have been intentionally removed as per user request.
+            ---------------------------------------------------------------------
+        -->
+        <div class="container-card">
+            <h2 class="section-title">Bitcoin (USD) Live Price & USD/EUR Exchange Rate</h2>
+            <div class="price-line">
+                <span class="price-display-label">BTC/USD:</span>
+                <span id="bitcoinUsdPrice" class="price-display-value">Loading...</span>
+            </div>
+            <div class="price-line">
+                <span class="price-display-label">USD/EUR:</span>
+                <span id="usdEurRate" class="price-display-value">Loading...</span>
+            </div>
+            <div id="usdPricesError" class="error-message hidden"></div>
+            <div id="usdPricesLoading" class="loading-spinner"></div>
+        </div>
+
+        <!--
+            ---------------------------------------------------------------------
+            Bitcoin Support Zones Table
+            Displays predefined Bitcoin support zones in EUR. Rows are
+            highlighted based on the current live price.
+            ---------------------------------------------------------------------
+        -->
+        <div class="container-card">
+            <h2 class="section-title">Bitcoin Support Zones (EUR)</h2>
+            <div class="overflow-x-auto rounded-xl">
+                <table class="min-w-full bg-white border border-gray-200 rounded-xl">
+                    <thead>
+                        <tr>
+                            <th class="table-header rounded-tl-xl">Support Zone Max (EUR)</th>
+                            <th class="table-header">Support Zone Min (EUR)</th>
+                            <th class="table-header rounded-tr-xl">Zone #</th>
+                        </tr>
+                    </thead>
+                    <tbody id="zonesTableBody">
+                        <!-- Static table rows for support zones; dynamically highlighted by JS -->
+                        <tr data-zone="5" data-row-index="0" class="table-row-even">
+                            <td class="table-data">100,380.16</td>
+                            <td class="table-data">99,953.01</td>
+                            <td class="table-data">5</td>
+                        </tr>
+                        <tr data-zone="4" data-row-index="1" class="table-row-even">
+                            <td class="table-data">98,244.42</td>
+                            <td class="table-data">95,681.52</td>
+                            <td class="table-data">4</td>
+                        </tr>
+                        <tr data-zone="3" data-row-index="2" class="table-row-even">
+                            <td class="table-data">93,118.62</td>
+                            <td class="table-data">89,701.42</td>
+                            <td class="table-data">3</td>
+                        </tr>
+                        <tr data-zone="2" data-row-index="3" class="table-row-even">
+                            <td class="table-data">77,741.23</td>
+                            <td class="table-data">76,886.93</td>
+                            <td class="table-data">2</td>
+                        </tr>
+                        <tr data-zone="1" data-row-index="4" class="table-row-even">
+                            <td class="table-data rounded-bl-xl">66,635.34</td>
+                            <td class="table-data">64,072.44</td>
+                            <td class="table-data">1</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /*
+            ---------------------------------------------------------------------
+            JavaScript Logic
+            Handles API calls, data processing, UI updates, and chart rendering.
+            ---------------------------------------------------------------------
+        */
+
+        // Hardcoded support zones data for Bitcoin (EUR)
+        const supportZones = [
+            { zone: 5, max: 100380.1632, min: 99953.01354, rowIndex: 0 },
+            { zone: 4, max: 98244.41502, min: 95681.51723, rowIndex: 1 },
+            { zone: 3, max: 93118.61945, min: 89701.42241, rowIndex: 2 },
+            { zone: 2, max: 77741.23275, min: 76886.93349, rowIndex: 3 },
+            { zone: 1, max: 66635.34236, min: 64072.44458, rowIndex: 4 }
+        ];
+
+        // Mapping Tailwind background color classes to their hex values for contrast calculation.
+        // These are used to determine if text on a highlighted background should be dark or light.
+        const tailwindBgToHex = {
+            'bg-blue-200': '#60a5fa',
+            'bg-cyan-200': '#22d3ee',
+            'bg-indigo-200': '#818cf8',
+            'bg-lime-200': '#a3e635',
+            'bg-green-200': '#4ade80',
+            'bg-yellow-100': '#facc15',
+            'bg-red-100': '#f87171',
+            'bg-orange-100': '#fb923c'
+        };
+
+        // Define direct color mappings for zones (these will be used to set table row and recommendation colors dynamically)
+        // Moved to global scope to be accessible by updatePricesAndRecommendation and getRecommendationData.
+        const zoneColors = {
+            5: { bg: 'bg-blue-200' },
+            4: { bg: 'bg-cyan-200' },
+            3: { bg: 'bg-indigo-200' },
+            2: { bg: 'bg-lime-200' },
+            1: { bg: 'bg-green-200' }
+        };
+
+        // DOM Element References
+        // Caching DOM elements improves performance by avoiding repeated lookups.
+        const bitcoinEurPriceElem = document.getElementById('bitcoinEurPrice');
+        const bitcoinEurArrowElem = document.getElementById('bitcoinEurArrow');
+        const bitcoinEurErrorElem = document.getElementById('bitcoinEurError');
+        const bitcoinEurLoadingElem = document.getElementById('bitcoinEurLoading');
+
+        const buyRecommendationElem = document.getElementById('buyRecommendation');
+        const recommendationErrorElem = document.getElementById('recommendationError');
+        const recommendationLoadingElem = document.getElementById('recommendationLoading');
+
+        const bitcoinUsdPriceElem = document.getElementById('bitcoinUsdPrice');
+        const usdEurRateElem = document.getElementById('usdEurRate');
+        const usdPricesErrorElem = document.getElementById('usdPricesError');
+        const usdPricesLoadingElem = document.getElementById('usdPricesLoading');
+
+        const zonesTableBody = document.getElementById('zonesTableBody');
+        const tableRows = zonesTableBody.querySelectorAll('tr');
+
+        const bitcoinEurChartContainer = document.getElementById('bitcoinEurChartContainer');
+        const bitcoinEurChartSvg = document.getElementById('bitcoinEurChart');
+        const chartLoadingOverlay = document.getElementById('chartLoadingOverlay');
+        const chartErrorElem = document.getElementById('chartError');
+
+        /*
+            Helper Function: formatCurrency(value, currencyCode)
+            Formats a numeric value as currency (e.g., €123,456.78).
+            @param {number} value - The numeric value to format.
+            @param {string} currencyCode - The ISO 4217 currency code (e.g., 'EUR', 'USD').
+            @returns {string} The formatted currency string.
+        */
+        const formatCurrency = (value, currencyCode) => {
+            return new Intl.NumberFormat('en-DE', {
+                style: 'currency',
+                currency: currencyCode,
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            }).format(value);
+        };
+
+        /*
+            Helper Function: setPriceChangeIndicator(currentPrice, yesterdayPrice, arrowElement)
+            Updates an arrow element to show price direction (up/down) and color (green/red).
+            The arrowElement is expected to be a DOM element (e.g., a <span>).
+            @param {number} currentPrice - The current price.
+            @param {number} yesterdayPrice - The price from the previous period (e.g., yesterday).
+            @param {HTMLElement} arrowElement - The DOM element to update with the arrow.
+        */
+        function setPriceChangeIndicator(currentPrice, yesterdayPrice, arrowElement) {
+            // Check if arrowElement exists, as some arrows (e.g., USD) are intentionally removed.
+            if (!arrowElement) return;
+
+            arrowElement.textContent = ''; // Clear existing arrow
+            arrowElement.style.color = ''; // Reset inline color
+
+            if (yesterdayPrice === null || yesterdayPrice === undefined || currentPrice === null || currentPrice === undefined) {
+                // If historical data is missing, cannot determine change, so no arrow.
+                return;
+            }
+
+            if (currentPrice > yesterdayPrice) {
+                arrowElement.textContent = '⬆️'; // Up arrow emoji
+                arrowElement.style.color = '#22c55e'; // Green color for increase
+            } else if (currentPrice < yesterdayPrice) {
+                arrowElement.textContent = '⬇️'; // Down arrow emoji
+                arrowElement.style.color = '#ef4444'; // Red color for decrease
+            }
+            // If prices are equal, no arrow is displayed.
+        }
+
+        /*
+            Helper Function: fetchWithBackoff(url, retries, delay)
+            Fetches data from a given URL with exponential backoff for resilience against transient errors.
+            @param {string} url - The API endpoint URL.
+            @param {number} [retries=5] - Maximum number of retries.
+            @param {number} [delay=1000] - Initial delay in milliseconds before retrying.
+            @returns {Promise<Object>} A promise that resolves with the JSON response, or rejects on final failure.
+        */
+        async function fetchWithBackoff(url, retries = 5, delay = 1000) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url);
+                    if (!response.ok) {
+                        // Throw error for non-2xx responses
+                        throw new Error(`HTTP error! status: ${response.status} from ${url}`);
+                    }
+                    return await response.json(); // Parse and return JSON response
+                } catch (error) {
+                    console.warn(`Fetch attempt ${i + 1} failed for ${url}: ${error.message}. Retrying...`);
+                    if (i < retries - 1) {
+                        // Exponential delay before next retry
+                        await new Promise(res => setTimeout(res, delay * Math.pow(2, i)));
+                    } else {
+                        // Re-throw error if max retries reached
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        /*
+            Helper Function: getContrastYIQ(hexcolor)
+            Determines the best contrasting text color (black or white) for a given hex background color.
+            Uses the YIQ formula for perceived luminance.
+            @param {string} hexcolor - The hexadecimal color string (e.g., '#RRGGBB').
+            @returns {string} '#1a202c' (dark) or '#ffffff' (light).
+        */
+        function getContrastYIQ(hexcolor){
+            if (!hexcolor) return '#e2e8f0'; // Default to light if no color or invalid input
+            const cleanHex = hexcolor.startsWith('#') ? hexcolor.slice(1) : hexcolor;
+            // Parse RGB components from hex
+            const r = parseInt(cleanHex.substring(0,2),16);
+            const g = parseInt(cleanHex.substring(2,4),16);
+            const b = parseInt(cleanHex.substring(4,6),16);
+            // Calculate YIQ value
+            const yiq = ((r*299)+(g*587)+(b*114))/1000;
+            // Return dark text for light backgrounds (YIQ >= 128), light text for dark backgrounds
+            return (yiq >= 128) ? '#1a202c' : '#ffffff';
+        }
+
+        // Global variable to store chart data for resizing
+        let chartData = [];
+
+        /*
+            Function: drawChart(data)
+            Renders or updates the D3.js line chart for Bitcoin (EUR) historical prices.
+            @param {Array<Array<number>>} data - An array of [timestamp, price] pairs.
+        */
+        function drawChart(data) {
+            if (!data || data.length === 0) {
+                chartErrorElem.textContent = 'No historical data available to draw chart.';
+                chartErrorElem.classList.remove('hidden');
+                bitcoinEurChartSvg.innerHTML = ''; // Clear any existing chart
+                return;
+            }
+
+            chartData = data; // Store the data globally for redraw on resize
+
+            chartErrorElem.classList.add('hidden'); // Hide error message
+            chartLoadingOverlay.classList.add('hidden'); // Hide loading spinner
+
+            // Get the current dimensions of the chart container for responsiveness
+            const containerWidth = bitcoinEurChartContainer.clientWidth;
+            const containerHeight = bitcoinEurChartContainer.clientHeight;
+
+            // Define chart margins (space around the chart for axes, labels)
+            const margin = { top: 20, right: 30, bottom: 40, left: 60 };
+            const width = containerWidth - margin.left - margin.right;
+            const height = containerHeight - margin.top - margin.bottom;
+
+            // Clear any previously rendered SVG content to redraw a fresh chart
+            d3.select(bitcoinEurChartSvg).selectAll("*").remove();
+
+            // Append a new SVG group element and position it based on margins
+            const svg = d3.select(bitcoinEurChartSvg)
+                .attr("width", containerWidth)
+                .attr("height", containerHeight)
+                .append("g")
+                .attr("transform", `translate(${margin.left},${margin.top})`);
+
+            // D3 time parser for Unix timestamps (milliseconds)
+            const parseTime = d3.timeParse("%Q");
+
+            // Transform raw data into objects with 'date' (Date object) and 'price' properties
+            const formattedData = data.map(d => ({
+                date: parseTime(d[0]), // Timestamp is at index 0
+                price: d[1]            // Price is at index 1
+            }));
+
+            // Define X and Y scales for mapping data values to pixel positions
+            const x = d3.scaleTime().range([0, width]); // X-axis for time (dates)
+            const y = d3.scaleLinear().range([height, 0]); // Y-axis for price (values)
+
+            // Define the line generator using the scales
+            const valueline = d3.line()
+                .x(d => x(d.date))
+                .y(d => y(d.price));
+
+            // Set the domain (min/max values) for the scales based on the data
+            x.domain(d3.extent(formattedData, d => d.date)); // Date range for X-axis
+            // Price range for Y-axis, with 5% padding above and below min/max for better visualization
+            y.domain([d3.min(formattedData, d => d.price) * 0.95, d3.max(formattedData, d => d.price) * 1.05]);
+
+            // Append the path for the line chart
+            svg.append("path")
+                .data([formattedData]) // Bind data to the path
+                .attr("class", "line") // Apply 'line' CSS class for styling
+                .attr("d", valueline); // Generate the path 'd' attribute using the valueline generator
+
+            // Add the X Axis (horizontal)
+            svg.append("g")
+                .attr("class", "x axis") // Apply 'x axis' CSS class
+                .attr("transform", `translate(0,${height})`) // Position at the bottom of the chart area
+                .call(d3.axisBottom(x)
+                    .ticks(d3.timeMonth.every(2)) // Show ticks every two months
+                    .tickFormat(d3.timeFormat("%b"))); // Format labels as abbreviated month (e.g., "Jan", "Mar"), removed year as requested.
+
+            // Add the Y Axis (vertical)
+            svg.append("g")
+                .attr("class", "y axis") // Apply 'y axis' CSS class
+                .call(d3.axisLeft(y).ticks(5).tickFormat(d => (d / 1000).toFixed(0) + 'k€')); // Format labels as "100k€", displaying price in thousands of Euros.
+        }
+
+        /*
+            Function: resizeChart()
+            Redraws the D3 chart when the window is resized to ensure responsiveness.
+            It uses the globally stored `chartData`.
+        */
+        function resizeChart() {
+            if (chartData.length > 0) {
+                drawChart(chartData); // Redraws the chart with existing data
+            }
+        }
+
+        /*
+            Function: getRecommendationData(livePriceEUR, zones)
+            Determines the Bitcoin buy recommendation text, background color, and highlighted table rows
+            based on the current live price relative to predefined support zones.
+            @param {number} livePriceEUR - The current live Bitcoin price in EUR.
+            @param {Array<Object>} zones - An array of support zone objects.
+            @returns {Object} An object containing recommendation text, background class,
+                              text color class (or implied), and an array of highlighted row indices.
+        */
+        function getRecommendationData(livePriceEUR, zones) {
+            const formattedPrice = formatCurrency(livePriceEUR, 'EUR');
+            let recommendationText = '';
+            let bgColorClass = 'bg-gray-100'; // Default neutral background class
+            let highlightedRows = []; // Stores row indices to be highlighted in the table
+
+            // Check if price is above the highest zone
+            const highestZone = zones[0];
+            if (livePriceEUR > highestZone.max) {
+                recommendationText = `I should not buy because the price (${formattedPrice}) is above Zone ${highestZone.zone} (${formatCurrency(highestZone.max, 'EUR')}).`;
+                bgColorClass = 'bg-red-100'; // Indicates a high price, caution against buying
+            } else {
+                let foundCondition = false;
+                for (let i = 0; i < zones.length; i++) {
+                    const currentZone = zones[i];
+                    const nextLowerZone = zones[i + 1];
+
+                    // Scenario 1: Price is within the current support zone
+                    if (livePriceEUR >= currentZone.min && livePriceEUR <= currentZone.max) {
+                        recommendationText = `I am in Zone ${currentZone.zone}. I should avoid buying around ${formatCurrency(currentZone.max, 'EUR')} (max of the zone) and aim for ${formatCurrency(currentZone.min, 'EUR')} (min of zone).`;
+                        bgColorClass = zoneColors[currentZone.zone].bg; // Apply zone-specific background
+                        highlightedRows.push(currentZone.rowIndex);
+                        foundCondition = true;
+                        break;
+                    }
+
+                    // Scenario 2: Price is between the current zone's minimum and the next lower zone's maximum
+                    if (nextLowerZone && livePriceEUR < currentZone.min && livePriceEUR > nextLowerZone.max) {
+                        recommendationText = `I am between Zone ${currentZone.zone} (${formatCurrency(currentZone.min, 'EUR')}) and Zone ${nextLowerZone.zone} (${formatCurrency(nextLowerZone.max, 'EUR')}). I could wait for the price to go to Zone ${nextLowerZone.zone}.`;
+                        bgColorClass = 'bg-yellow-100'; // Neutral/waiting state
+                        highlightedRows.push(currentZone.rowIndex);
+                        highlightedRows.push(nextLowerZone.rowIndex);
+                        foundCondition = true;
+                        break;
+                    }
+                }
+
+                // Scenario 3: If no other condition met, price is below the lowest zone
+                const lowestZone = zones[zones.length - 1];
+                if (!foundCondition && livePriceEUR < lowestZone.min) {
+                    recommendationText = `Price (${formattedPrice}) is below Zone ${lowestZone.zone} (${formatCurrency(lowestZone.min, 'EUR')}). This might be a new low or requires reassessment of zones.`;
+                    bgColorClass = 'bg-orange-100'; // Alert for potentially new low
+                }
+            }
+
+            return {
+                text: recommendationText,
+                bgColor: bgColorClass,
+                highlightedRows: highlightedRows
+            };
+        }
+
+        /*
+            Function: updatePricesAndRecommendation()
+            Main function to fetch all required data (current prices, historical data),
+            update the UI, render the chart, and provide buy recommendations.
+            Handles loading states and error display.
+        */
+        async function updatePricesAndRecommendation() {
+            // Show loading indicators for all sections
+            bitcoinEurLoadingElem.classList.remove('hidden');
+            recommendationLoadingElem.classList.remove('hidden');
+            usdPricesLoadingElem.classList.remove('hidden');
+            chartLoadingOverlay.classList.remove('hidden');
+
+            // Hide previous error messages
+            bitcoinEurErrorElem.classList.add('hidden');
+            recommendationErrorElem.classList.add('hidden');
+            usdPricesErrorElem.classList.add('hidden');
+            chartErrorElem.classList.add('hidden');
+
+            // Reset recommendation text background/color to default before applying new styles
+            buyRecommendationElem.className = 'recommendation-text';
+            buyRecommendationElem.style.color = '';
+
+            // Calculate yesterday's date for historical price comparison
+            const yesterday = new Date();
+            yesterday.setDate(yesterday.getDate() - 1);
+            // Formats for CoinGecko history (DD-MM-YYYY) and Frankfurter (YYYY-MM-DD)
+            const yesterdayDDMMYYYY = `${('0' + yesterday.getDate()).slice(-2)}-${('0' + (yesterday.getMonth() + 1)).slice(-2)}-${yesterday.getFullYear()}`;
+            const yesterdayYYYYMMDD = yesterday.toISOString().split('T')[0];
+
+            // Get current year's start and today's date for YTD chart data
+            const startOfYear = new Date(new Date().getFullYear(), 0, 1);
+            const today = new Date();
+
+            let btcEurToday, btcUsdToday, usdEurToday;
+            let btcEurYesterday = null, btcUsdYesterday = null, usdEurYesterday = null;
+            let ytdChartData = [];
+
+            try {
+                // 1. Fetch Today's Live Prices (Bitcoin EUR, Bitcoin USD)
+                const cryptoDataToday = await fetchWithBackoff('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur,usd');
+                btcEurToday = cryptoDataToday.bitcoin.eur;
+                btcUsdToday = cryptoDataToday.bitcoin.usd;
+
+                // 2. Fetch Today's USD/EUR Exchange Rate
+                const fxDataToday = await fetchWithBackoff('https://api.frankfurter.app/latest?from=USD&to=EUR');
+                usdEurToday = fxDataToday.rates.EUR;
+
+                // 3. Fetch Yesterday's Bitcoin Price for Change Calculation
+                try {
+                    const cryptoHistoryData = await fetchWithBackoff(`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=${yesterdayDDMMYYYY}&localization=false`);
+                    btcEurYesterday = cryptoHistoryData?.market_data?.current_price?.eur;
+                    btcUsdYesterday = cryptoHistoryData?.market_data?.current_price?.usd;
+                } catch (histError) {
+                    console.warn("Could not fetch yesterday's Bitcoin data (optional):", histError);
+                    // This error is not critical, so continue execution.
+                }
+
+                // 4. Fetch Yesterday's USD/EUR Exchange Rate for Change Calculation
+                try {
+                    const fxHistoryData = await fetchWithBackoff(`https://api.frankfurter.app/${yesterdayYYYYMMDD}?from=USD&to=EUR`);
+                    usdEurYesterday = fxHistoryData.rates.EUR;
+                } catch (histError) {
+                    console.warn("Could not fetch yesterday's USD/EUR data (optional):", histError);
+                    // This error is not critical, so continue execution.
+                }
+
+                // 5. Fetch Year-to-Date Bitcoin (EUR) Historical Data for Chart
+                try {
+                    const fromTimestamp = Math.floor(startOfYear.getTime() / 1000);
+                    const toTimestamp = Math.floor(today.getTime() / 1000);
+                    const chartApiUrl = `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart/range?vs_currency=eur&from=${fromTimestamp}&to=${toTimestamp}`;
+                    const chartDataResponse = await fetchWithBackoff(chartApiUrl);
+
+                    if (chartDataResponse && chartDataResponse.prices && chartDataResponse.prices.length > 0) {
+                        ytdChartData = chartDataResponse.prices;
+                        drawChart(ytdChartData); // Draw the chart if data is valid
+                    } else {
+                        throw new Error('CoinGecko historical data (prices array) is empty or invalid.');
+                    }
+                } catch (chartError) {
+                    console.error("Error fetching YTD chart data:", chartError);
+                    chartErrorElem.textContent = `Failed to load year-to-date chart data from CoinGecko. Details: ${chartError.message}`;
+                    chartErrorElem.classList.remove('hidden');
+                    chartLoadingOverlay.classList.add('hidden'); // Hide loading even on chart error
+                }
+
+                // 6. Update UI Elements with Fetched Data
+                bitcoinEurPriceElem.textContent = formatCurrency(btcEurToday, 'EUR');
+                setPriceChangeIndicator(btcEurToday, btcEurYesterday, bitcoinEurArrowElem);
+                bitcoinEurLoadingElem.classList.add('hidden'); // Hide loading after update
+
+                bitcoinUsdPriceElem.textContent = formatCurrency(btcUsdToday, 'USD');
+                // Arrows for USD prices are intentionally removed.
+                usdEurRateElem.textContent = formatCurrency(usdEurToday, 'EUR');
+                usdPricesLoadingElem.classList.add('hidden'); // Hide loading after update
+
+                // 7. Update Buy Recommendation
+                const recommendationData = getRecommendationData(btcEurToday, supportZones);
+                buyRecommendationElem.textContent = recommendationData.text;
+                buyRecommendationElem.classList.add(recommendationData.bgColor); // Apply background color class
+                // Calculate and apply contrasting text color for readability
+                const hexColor = tailwindBgToHex[recommendationData.bgColor];
+                buyRecommendationElem.style.color = getContrastYIQ(hexColor);
+                recommendationLoadingElem.classList.add('hidden'); // Hide loading after update
+
+                // 8. Highlight Support Zones Table Rows
+                tableRows.forEach(row => {
+                    // Remove all existing highlight background classes
+                    row.classList.remove(...Object.values(tailwindBgToHex).map(hex => `bg-[${hex}]`)); // Remove dynamic hex classes
+                    // Also remove fixed Tailwind classes if they were added
+                    row.classList.remove('bg-red-100', 'bg-yellow-100', 'bg-orange-100',
+                                        'bg-blue-200', 'bg-cyan-200', 'bg-indigo-200',
+                                        'bg-lime-200', 'bg-green-200');
+
+                    // Re-apply original row banding (even/odd)
+                    const rowIndex = parseInt(row.dataset.rowIndex);
+                    if (rowIndex % 2 === 0) {
+                        row.classList.add('table-row-even');
+                    } else {
+                        row.classList.remove('table-row-even');
+                    }
+                    // Reset text color for all table data cells to default light
+                    Array.from(row.children).forEach(cell => {
+                        if (cell.classList.contains('table-data')) {
+                            cell.style.color = '#e2e8f0';
+                        }
+                    });
+                });
+
+                // Apply new highlighting based on recommendation
+                recommendationData.highlightedRows.forEach(rowIndexToHighlight => {
+                    const row = document.querySelector(`[data-row-index="${rowIndexToHighlight}"]`);
+                    if (row) {
+                        row.classList.remove('table-row-even'); // Remove banding for highlighted rows
+                        const zoneNumber = parseInt(row.dataset.zone);
+                        let highlightBgClass;
+                        // Determine the specific background class for highlighting
+                        if (recommendationData.highlightedRows.length === 1 && zoneColors[zoneNumber]) {
+                            highlightBgClass = zoneColors[zoneNumber].bg;
+                        } else if (recommendationData.highlightedRows.length > 1) {
+                            highlightBgClass = 'bg-yellow-100'; // For 'between zones'
+                        }
+                        if (highlightBgClass) {
+                            row.classList.add(highlightBgClass); // Apply the background highlight
+                            // Get the hex color from the class mapping and set contrasting text color
+                            const hexColorToUse = tailwindBgToHex[highlightBgClass];
+                            const contrastTextColor = getContrastYIQ(hexColorToUse);
+                            Array.from(row.children).forEach(cell => {
+                                if (cell.classList.contains('table-data')) {
+                                    cell.style.color = contrastTextColor;
+                                }
+                            });
+                        }
+                    }
+                });
+
+            } catch (error) {
+                // Centralized error handling for major fetch failures
+                console.error('An unrecoverable error occurred during data fetch or UI update:', error);
+                // Update all UI elements to N/A and show error messages
+                bitcoinEurPriceElem.textContent = 'N/A';
+                bitcoinUsdPriceElem.textContent = 'N/A';
+                usdEurRateElem.textContent = 'N/A';
+                buyRecommendationElem.textContent = `Could not fetch core data. Please try again later. Details: ${error.message}`;
+
+                bitcoinEurErrorElem.textContent = `Error loading BTC (EUR) price. Details: ${error.message}`;
+                bitcoinEurErrorElem.classList.remove('hidden');
+                bitcoinEurLoadingElem.classList.add('hidden');
+
+                recommendationErrorElem.textContent = `Error generating recommendation. Details: ${error.message}`;
+                recommendationErrorElem.classList.remove('hidden');
+                recommendationLoadingElem.classList.add('hidden');
+
+                usdPricesErrorElem.textContent = `Error loading BTC (USD) or USD/EUR rate. Details: ${error.message}`;
+                usdPricesErrorElem.classList.remove('hidden');
+                usdPricesLoadingElem.classList.add('hidden');
+
+                // If any core fetch fails, the chart might also be affected, so update its error state
+                // Only update chart error if it hasn't been specifically set by a chart fetch failure
+                if (chartErrorElem.classList.contains('hidden') || chartErrorElem.textContent.includes('Failed to load year-to-date chart data from CoinGecko')) {
+                     chartErrorElem.textContent = `Failed to load all data, including chart. Details: ${error.message}`;
+                     chartErrorElem.classList.remove('hidden');
+                }
+                chartLoadingOverlay.classList.add('hidden');
+
+                buyRecommendationElem.classList.add('bg-red-100'); // Apply error background
+                buyRecommendationElem.style.color = getContrastYIQ(tailwindBgToHex['bg-red-100']); // Set contrasting text color
+            }
+        }
+
+        /*
+            Event Listener: DOMContentLoaded
+            Ensures the DOM is fully loaded before attempting to run JavaScript.
+            Initializes the data fetching and UI update process.
+        */
+        document.addEventListener('DOMContentLoaded', () => {
+            updatePricesAndRecommendation();
+        });
+
+        /*
+            Interval Timer:
+            Calls updatePricesAndRecommendation() every 60 seconds (60000 milliseconds)
+            to refresh live data and recommendations.
+        */
+        setInterval(updatePricesAndRecommendation, 60000); // Refresh data every 1 minute
+
+        /*
+            Event Listener: window.resize
+            Calls resizeChart() whenever the browser window is resized to redraw the D3 chart
+            and ensure it adapts to the new dimensions.
+        */
+        window.addEventListener('resize', resizeChart);
+    </script>
+</body>
+</html>
+
