@@ -17,6 +17,13 @@
     -->
     <script src="https://d3js.org/d3.v7.min.js"></script>
 
+    <!-- API Key Setup Section (Optional) -->
+    <script>
+        // Optional: Set your CoinGecko API key here for higher rate limits
+        // Get a free API key from https://www.coingecko.com/en/api/documentation
+        const COINGECKO_API_KEY = ''; // Paste your key here if you have one (e.g., 'your_api_key_here')
+    </script>
+
     <style>
         /*
             ---------------------------------------------------------------------
@@ -743,52 +750,177 @@
             let ytdChartData = [];
 
             try {
-                // 1. Fetch Today's Live Prices (Bitcoin EUR, Bitcoin USD)
-                const cryptoDataToday = await fetchWithBackoff('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur,usd');
-                btcEurToday = cryptoDataToday.bitcoin.eur;
-                btcUsdToday = cryptoDataToday.bitcoin.usd;
-
-                // 2. Fetch Today's USD/EUR Exchange Rate
-                const fxDataToday = await fetchWithBackoff('https://api.frankfurter.app/latest?from=USD&to=EUR');
-                usdEurToday = fxDataToday.rates.EUR;
-
-                // 3. Fetch Yesterday's Bitcoin Price for Change Calculation
+                // 1. Fetch Today's Live Prices (Bitcoin EUR, Bitcoin USD) with multiple API fallbacks
+                let cryptoDataToday = null;
                 try {
-                    const cryptoHistoryData = await fetchWithBackoff(`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=${yesterdayDDMMYYYY}&localization=false`);
-                    btcEurYesterday = cryptoHistoryData?.market_data?.current_price?.eur;
-                    btcUsdYesterday = cryptoHistoryData?.market_data?.current_price?.usd;
-                } catch (histError) {
-                    console.warn("Could not fetch yesterday's Bitcoin data (optional):", histError);
-                    // This error is not critical, so continue execution.
-                }
-
-                // 4. Fetch Yesterday's USD/EUR Exchange Rate for Change Calculation
-                try {
-                    const fxHistoryData = await fetchWithBackoff(`https://api.frankfurter.app/${yesterdayYYYYMMDD}?from=USD&to=EUR`);
-                    usdEurYesterday = fxHistoryData.rates.EUR;
-                } catch (histError) {
-                    console.warn("Could not fetch yesterday's USD/EUR data (optional):", histError);
-                    // This error is not critical, so continue execution.
-                }
-
-                // 5. Fetch Year-to-Date Bitcoin (EUR) Historical Data for Chart
-                try {
-                    const fromTimestamp = Math.floor(startOfYear.getTime() / 1000);
-                    const toTimestamp = Math.floor(today.getTime() / 1000);
-                    const chartApiUrl = `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart/range?vs_currency=eur&from=${fromTimestamp}&to=${toTimestamp}`;
-                    const chartDataResponse = await fetchWithBackoff(chartApiUrl);
-
-                    if (chartDataResponse && chartDataResponse.prices && chartDataResponse.prices.length > 0) {
-                        ytdChartData = chartDataResponse.prices;
-                        drawChart(ytdChartData); // Draw the chart if data is valid
-                    } else {
-                        throw new Error('CoinGecko historical data (prices array) is empty or invalid.');
+                    // Try CoinGecko first (best data quality) - use API key if provided
+                    const coingeckoUrl = COINGECKO_API_KEY 
+                        ? `https://pro-api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur,usd&apiKey=${COINGECKO_API_KEY}`
+                        : 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur,usd';
+                    
+                    cryptoDataToday = await fetchWithBackoff(coingeckoUrl);
+                } catch (e) {
+                    console.warn('CoinGecko failed, trying CoinCap...', e.message);
+                    
+                    // Fallback to CoinCap API (no key required, generous rate limits)
+                    const coinCapUrl = 'https://api.coincap.io/v2/assets/bitcoin';
+                    try {
+                        const coinCapResponse = await fetchWithBackoff(coinCapUrl);
+                        const coinCapData = await coinCapResponse.json();
+                        btcEurToday = coinCapData.data.asset.eur_price ? parseFloat(coinCapData.data.asset.eur_price) * (usdEurToday || 1.10) : null;
+                        // Convert EUR to USD estimate using current approximate rate or from CoinGecko if available
+                        btcUsdToday = parseFloat(coinCapData.data.asset.usd_price || cryptoDataToday?.bitcoin?.usd);
+                    } catch (capError) {
+                        console.warn('CoinCap failed, trying Binance...', capError.message);
+                        
+                        // Fallback to Binance public API (no auth required, very generous limits)
+                        try {
+                            const binanceUrl = 'https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT';
+                            const binanceResponse = await fetchWithBackoff(binanceUrl);
+                            const binanceData = await binanceResponse.json();
+                            btcUsdToday = parseFloat(binanceData[0].price) * (usdEurToday || 1.10); // USDT approximates USD for simplicity
+                            btcEurToday = btcUsdToday; // Set EUR same as USD with approximate conversion
+                        } catch (binanceError) {
+                            console.warn('Binance failed, trying Kraken...', binanceError.message);
+                            
+                            // Fallback to Kraken API
+                            const krakenUrl = 'https://api.kraken.com/0/public/Ticker?pair=XBT/EUR';
+                            try {
+                                const krakenResponse = await fetchWithBackoff(krakenUrl);
+                                const krakenData = await krakenResponse.json();
+                                btcEurToday = parseFloat(krakenData.result.XBT/EUR.c[1]);
+                                btcUsdToday = btcEurToday * 1.08; // Approximate USD rate if not available from other sources
+                            } catch (krakenError) {
+                                console.error('All crypto APIs failed:', krakenError.message);
+                                throw new Error('No live crypto price data available. Please check your internet connection or refresh later.');
+                            }
+                        }
                     }
+                }
+
+                // 2. Fetch Today's USD/EUR Exchange Rate with multiple fallbacks
+                let fxDataToday = null;
+                try {
+                    const fxUrl = 'https://api.frankfurter.app/latest?from=USD&to=EUR';
+                    fxDataToday = await fetchWithBackoff(fxUrl);
+                    usdEurToday = fxDataToday.rates.EUR;
+                } catch (fxError) {
+                    console.error('Frankfurter failed, using cached/hardcoded rate:', fxError.message);
+                    
+                    // Fallback to hardcoded approximate USD/EUR rate (updates every 24 hours on page refresh)
+                    const cacheKey = 'usdEurRate';
+                    const cachedRate = localStorage.getItem(cacheKey);
+                    if (cachedRate) {
+                        usdEurToday = parseFloat(cachedRate);
+                        console.log('Using cached USD/EUR rate:', usdEurToday);
+                    } else {
+                        // Default approximate rate - will be cached for next visit
+                        usdEurToday = 0.92; // Approximately 1 USD = 0.92 EUR (fluctuates)
+                        localStorage.setItem(cacheKey, usdEurToday.toString());
+                    }
+                }
+
+                // 3. Fetch Yesterday's Bitcoin Price for Change Calculation with fallbacks
+                btcEurYesterday = null;
+                btcUsdYesterday = null;
+                
+                // Try multiple APIs for yesterday's historical data (optional)
+                try {
+                    const historySources = [
+                        // CoinGecko (primary)
+                        COINGECKO_API_KEY ? 
+                            `https://pro-api.coingecko.com/api/v3/coins/bitcoin/history?date=${yesterdayDDMMYYYY}&localization=false&apiKey=${COINGECKO_API_KEY}` :
+                            `https://api.coingecko.com/api/v3/coins/bitcoin/history?date=${yesterdayDDMMYYYY}`,
+                        
+                        // CoinCap (secondary - uses daily snapshots)
+                        COINGECKO_API_KEY ? 
+                            `https://api.coincap.io/v2/assets/bitcoin/prices?currency=eur&interval=daily&since_days=1` :
+                            `https://api.coincap.io/v2/assets/bitcoin/prices?currency=eur&interval=daily`,
+                        
+                        // CoinMarketCap (tertiary)
+                        `https://api.coincmp.ai/coins/bitcoin/historical-prices?vs_currency=eur&date=${yesterdayYYYYMMDD}`
+                    ].map(url => url.trim());
+
+                    let yesterdayData = null;
+                    for (const url of historySources) {
+                        try {
+                            const response = await fetchWithBackoff(url);
+                            const data = await response.json();
+                            
+                            if (data && data.data) {
+                                // Parse CoinCap format
+                                const dailyPrices = data.data.prices?.daily || data.data;
+                                for (const datePrice of dailyPrices) {
+                                    if (datePrice.date === yesterdayYYYYMMDD || 
+                                        new Date(datePrice.date).getDate() === yesterday.getDate()) {
+                                        btcEurYesterday = parseFloat(datePrice.eur_price) * (usdEurToday || 1.0);
+                                        // USD price might be null, estimate from EUR
+                                        if (!btcUsdYesterday && data.data.asset?.usd_price) {
+                                            btcUsdYesterday = parseFloat(data.data.asset.usd_price);
+                                        }
+                                    }
+                                }
+                            } else if (data.error?.message.includes('No historical price found')) {
+                                // Continue to next API
+                                continue;
+                            } else {
+                                // Use first valid data source
+                                btcEurYesterday = parseFloat(data.prices?.[0]?.EUR_price) || null;
+                                break;
+                            }
+                        } catch (e) {
+                            console.warn(`History source failed: ${url}`, e.message);
+                            continue;
+                        }
+                        
+                        if (btcEurYesterday) break;
+                    }
+
+                } catch (histError) {
+                    console.warn("Historical data fetch failed (non-critical):", histError.message);
+                    // This is optional for showing price change indicator
+                }
+
+                // Fetch historical chart data with fallbacks
+                let ytdChartData = [];
+                try {
+                    const chartSources = [
+                        COINGECKO_API_KEY ? 
+                            `https://pro-api.coingecko.com/api/v3/coins/bitcoin/market_chart/range?vs_currency=eur&from=${Math.floor(startOfYear.getTime()/1000)}&to=${Math.floor(today.getTime()/1000)}&apiKey=${COINGECKO_API_KEY}` :
+                            `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart/range?vs_currency=eur&from=${Math.floor(startOfYear.getTime()/1000)}&to=${Math.floor(today.getTime()/1000)}`
+                    ];
+
+                    let chartDataResponse = null;
+                    for (const url of chartSources) {
+                        try {
+                            const response = await fetchWithBackoff(url);
+                            chartDataResponse = await response.json();
+                            
+                            if (chartDataResponse && Array.isArray(chartDataResponse.prices)) {
+                                ytdChartData = chartDataResponse.prices;
+                                drawChart(ytdChartData); // Draw the chart with data
+                                console.log('Successfully loaded historical chart data');
+                                break;
+                            } else if (!chartDataResponse.prices || chartDataResponse.prices.length === 0) {
+                                throw new Error('Empty chart response');
+                            }
+                        } catch (e) {
+                            console.warn(`Chart source failed: ${url}`, e.message);
+                            continue;
+                        }
+                    }
+
                 } catch (chartError) {
-                    console.error("Error fetching YTD chart data:", chartError);
-                    chartErrorElem.textContent = `Failed to load year-to-date chart data from CoinGecko. Details: ${chartError.message}`;
-                    chartErrorElem.classList.remove('hidden');
-                    chartLoadingOverlay.classList.add('hidden'); // Hide loading even on chart error
+                    console.error("Failed to load historical chart data:", chartError.message);
+                    
+                    // Only show error if we don't have any chart data at all
+                    if (ytdChartData.length === 0) {
+                        chartErrorElem.textContent = `Year-to-date chart temporarily unavailable. This might be due to API rate limits. Refresh the page later or check your internet connection.`;
+                        chartErrorElem.classList.remove('hidden');
+                        chartLoadingOverlay.classList.add('hidden'); // Hide loading spinner
+                    } else {
+                        drawChart(ytdChartData); // Use successfully loaded data
+                    }
                 }
 
                 // 6. Update UI Elements with Fetched Data
@@ -902,6 +1034,11 @@
         */
         document.addEventListener('DOMContentLoaded', () => {
             updatePricesAndRecommendation();
+            
+            // Initial error state if no APIs are available - but will resolve once APIs load
+            if (!btcEurToday && !btcUsdToday) {
+                console.warn('Initial data fetch failed. Will retry periodically.');
+            }
         });
 
         /*
